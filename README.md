@@ -1,5 +1,8 @@
 # RustDesk Server Program
 
+> Downstream fork for production. See [DOWNSTREAM.md](DOWNSTREAM.md) for the
+> preserved `MUST_LOGIN`/JWT patch and pinned build instructions.
+
 [![build](https://github.com/rustdesk/rustdesk-server/actions/workflows/build.yaml/badge.svg)](https://github.com/rustdesk/rustdesk-server/actions/workflows/build.yaml)
 
 [**Download**](https://github.com/rustdesk/rustdesk-server/releases)

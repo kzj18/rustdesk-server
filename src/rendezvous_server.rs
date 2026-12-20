@@ -105,6 +105,11 @@ const CHECK_RELAY_TIMEOUT: u64 = 3_000;
 static ALWAYS_USE_RELAY: AtomicBool = AtomicBool::new(false);
 static MUST_LOGIN: AtomicBool = AtomicBool::new(false);
 
+fn must_login_enabled(flag: &str, env_value: Option<&str>) -> bool {
+    flag.to_uppercase() == "Y"
+        || (flag.is_empty() && env_value.unwrap_or_default().to_uppercase() == "Y")
+}
+
 // Store punch hole requests
 use once_cell::sync::Lazy;
 use tokio::sync::Mutex as TokioMutex; // differentiate if needed
@@ -221,13 +226,8 @@ impl RendezvousServer {
 
         let must_login = get_arg("must-login");
         log::debug!("must_login={}", must_login);
-        if must_login.to_uppercase() == "Y"
-            || (must_login == ""
-                && std::env::var("MUST_LOGIN")
-                    .unwrap_or_default()
-                    .to_uppercase()
-                    == "Y")
-        {
+        let must_login_env = std::env::var("MUST_LOGIN").ok();
+        if must_login_enabled(&must_login, must_login_env.as_deref()) {
             MUST_LOGIN.store(true, Ordering::SeqCst);
         }
 
@@ -647,7 +647,7 @@ impl RendezvousServer {
                     }
                 }
                 Some(rendezvous_message::Union::OnlineRequest(or)) => {
-                    let mut states = self.peers_online_state(or.peers).await;
+                    let states = self.peers_online_state(or.peers).await;
                     let mut msg_out = RendezvousMessage::new();
                     msg_out.set_online_response(OnlineResponse {
                         states: states.into(),
@@ -899,7 +899,7 @@ impl RendezvousServer {
             });
             return Ok((msg_out, None));
         }
-        // if secret is not empty check token by jwt
+        // MUST_LOGIN requires a valid JWT; fail closed if the JWT secret is missing.
         if MUST_LOGIN.load(Ordering::SeqCst) {
             if ph.token.is_empty() {
                 let mut msg_out = RendezvousMessage::new();
@@ -908,18 +908,24 @@ impl RendezvousServer {
                     ..Default::default()
                 });
                 return Ok((msg_out, None));
-            } else if !jwt::SECRET.is_empty() {
-                let token = ph.token;
-                let token = jwt::verify_token(token.as_str());
-                if token.is_err() {
-                    let mut msg_out = RendezvousMessage::new();
-                    msg_out.set_punch_hole_response(PunchHoleResponse {
-                        //提示重新登录
-                        other_failure: String::from("Token error, please log out and log back in!"),
-                        ..Default::default()
-                    });
-                    return Ok((msg_out, None));
-                }
+            }
+            if jwt::SECRET.is_empty() {
+                log::error!("MUST_LOGIN is enabled but RUSTDESK_API_JWT_KEY is empty");
+                let mut msg_out = RendezvousMessage::new();
+                msg_out.set_punch_hole_response(PunchHoleResponse {
+                    other_failure: String::from("Connection failed, please login!"),
+                    ..Default::default()
+                });
+                return Ok((msg_out, None));
+            }
+            if jwt::verify_token(ph.token.as_str()).is_err() {
+                let mut msg_out = RendezvousMessage::new();
+                msg_out.set_punch_hole_response(PunchHoleResponse {
+                    //提示重新登录
+                    other_failure: String::from("Token error, please log out and log back in!"),
+                    ..Default::default()
+                });
+                return Ok((msg_out, None));
             }
         }
         let id = ph.id;
@@ -1022,7 +1028,7 @@ impl RendezvousServer {
         stream: &mut FramedStream,
         peers: Vec<String>,
     ) -> ResultType<()> {
-        let mut states = self.peers_online_state(peers).await;
+        let states = self.peers_online_state(peers).await;
 
         let mut msg_out = RendezvousMessage::new();
         msg_out.set_online_response(OnlineResponse {
@@ -1654,5 +1660,20 @@ fn get_symetric_key_from_msg(
             key_array
         }
         Err(e) => panic!("Error while opening the seal key{:?}", e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::must_login_enabled;
+
+    #[test]
+    fn must_login_flag_and_environment_precedence() {
+        assert!(must_login_enabled("Y", None));
+        assert!(must_login_enabled("y", Some("N")));
+        assert!(!must_login_enabled("N", Some("Y")));
+        assert!(must_login_enabled("", Some("Y")));
+        assert!(!must_login_enabled("", Some("N")));
+        assert!(!must_login_enabled("", None));
     }
 }

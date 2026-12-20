@@ -13,7 +13,13 @@ pub struct Claims {
 }
 
 pub fn generate_token(user_id: u32, exp: i64) -> Result<String, String> {
-    println!("secret: {:}", SECRET.to_string());
+    generate_token_with_secret(user_id, exp, SECRET.as_str())
+}
+
+pub fn generate_token_with_secret(user_id: u32, exp: i64, secret: &str) -> Result<String, String> {
+    if secret.is_empty() {
+        return Err("JWT secret is empty".to_string());
+    }
     let claims = Claims {
         user_id,
         exp: (chrono::Utc::now() + chrono::Duration::seconds(exp)).timestamp() as usize,
@@ -22,7 +28,7 @@ pub fn generate_token(user_id: u32, exp: i64) -> Result<String, String> {
     let token = encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret(SECRET.as_ref()),
+        &EncodingKey::from_secret(secret.as_bytes()),
     );
 
     match token {
@@ -30,14 +36,22 @@ pub fn generate_token(user_id: u32, exp: i64) -> Result<String, String> {
         Err(e) => Err(e.to_string()),
     }
 }
+
 // 验证 JWT 的函数
 pub fn verify_token(token: &str) -> Result<Claims, String> {
+    verify_token_with_secret(token, SECRET.as_str())
+}
+
+pub fn verify_token_with_secret(token: &str, secret: &str) -> Result<Claims, String> {
+    if secret.is_empty() {
+        return Err("JWT secret is empty".to_string());
+    }
     // 解码 JWT
     let validation = Validation::new(Algorithm::HS256);
 
     let decoded = decode::<Claims>(
-        &token,
-        &DecodingKey::from_secret(SECRET.as_ref()),
+        token,
+        &DecodingKey::from_secret(secret.as_bytes()),
         &validation,
     );
     match decoded {
