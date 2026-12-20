@@ -18,19 +18,26 @@ src_dir="$tmp_root/src"
 mkdir -p "$src_dir"
 tar --exclude=./target --exclude=./.env --exclude=./db_v2.sqlite3 -cf - . |
   tar -C "$src_dir" -xf -
-cp db_v2.sqlite3 "$tmp_root/build.sqlite3"
+db_dir="$tmp_root/db"
+mkdir -p "$db_dir"
+cp db_v2.sqlite3 "$db_dir/build.sqlite3"
+
+cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/rustdesk-server-build"
+mkdir -p "$cache_root/target"
 
 docker build -f docker/builder.Dockerfile -t rustdesk-server-builder:1.90 docker
 docker run --rm \
   --user "$(id -u):$(id -g)" \
   -e CARGO_HOME=/cargo \
+  -e CARGO_TARGET_DIR=/target \
   -e HOME=/tmp \
   -e RUSTUP_HOME=/usr/local/rustup \
   -e CARGO_NET_GIT_FETCH_WITH_CLI=true \
-  -e DATABASE_URL=sqlite:///build.sqlite3 \
+  -e DATABASE_URL=sqlite:///db/build.sqlite3 \
   -v "${CARGO_HOME:-$HOME/.cargo}:/cargo" \
   -v "$src_dir:/src" \
-  -v "$tmp_root/build.sqlite3:/build.sqlite3" \
+  -v "$db_dir:/db" \
+  -v "$cache_root/target:/target" \
   -w /src \
   rustdesk-server-builder:1.90 \
   cargo build --release --locked --bin hbbs --bin hbbr --bin rustdesk-utils
@@ -40,9 +47,9 @@ mkdir -p "$build_dir"
 
 cp -a docker/. "$build_dir/"
 install -m 0755 \
-  "$src_dir/target/release/hbbs" \
-  "$src_dir/target/release/hbbr" \
-  "$src_dir/target/release/rustdesk-utils" \
+  "$cache_root/target/release/hbbs" \
+  "$cache_root/target/release/hbbr" \
+  "$cache_root/target/release/rustdesk-utils" \
   "$build_dir/rootfs/usr/bin/"
 
 docker build \
