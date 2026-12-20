@@ -9,8 +9,30 @@ image_tag="${IMAGE_TAG:-rustdesk-server:1.1.16-jwt-${revision}}"
 tmp_root="$(mktemp -d "${TMPDIR:-/tmp}/rustdesk-server-image.XXXXXX")"
 trap 'rm -rf "$tmp_root"' EXIT
 
+if [[ "$(id -u)" == "0" ]]; then
+  echo "Run this build as the repository owner, not root." >&2
+  exit 1
+fi
+
+src_dir="$tmp_root/src"
+mkdir -p "$src_dir"
+tar --exclude=./target --exclude=./.env --exclude=./db_v2.sqlite3 -cf - . |
+  tar -C "$src_dir" -xf -
 cp db_v2.sqlite3 "$tmp_root/build.sqlite3"
-DATABASE_URL="sqlite://$tmp_root/build.sqlite3" \
+
+docker build -f docker/builder.Dockerfile -t rustdesk-server-builder:1.90 docker
+docker run --rm \
+  --user "$(id -u):$(id -g)" \
+  -e CARGO_HOME=/cargo \
+  -e HOME=/tmp \
+  -e RUSTUP_HOME=/usr/local/rustup \
+  -e CARGO_NET_GIT_FETCH_WITH_CLI=true \
+  -e DATABASE_URL=sqlite:///build.sqlite3 \
+  -v "${CARGO_HOME:-$HOME/.cargo}:/cargo" \
+  -v "$src_dir:/src" \
+  -v "$tmp_root/build.sqlite3:/build.sqlite3" \
+  -w /src \
+  rustdesk-server-builder:1.90 \
   cargo build --release --locked --bin hbbs --bin hbbr --bin rustdesk-utils
 
 build_dir="$tmp_root/context"
@@ -18,9 +40,9 @@ mkdir -p "$build_dir"
 
 cp -a docker/. "$build_dir/"
 install -m 0755 \
-  target/release/hbbs \
-  target/release/hbbr \
-  target/release/rustdesk-utils \
+  "$src_dir/target/release/hbbs" \
+  "$src_dir/target/release/hbbr" \
+  "$src_dir/target/release/rustdesk-utils" \
   "$build_dir/rootfs/usr/bin/"
 
 docker build \
